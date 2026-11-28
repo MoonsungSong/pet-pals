@@ -6,7 +6,8 @@
   let ok = false, off = false, rooms = [], asked = {}, autoJoin = {}, watching = null, timer = null;
 
   const call = (fn, args) => P.rpc(fn, Object.assign({ p_token: tok() }, args));
-  const oops = e => toast(P.say(e));
+  const BMSG = { room_gone: 'That battle is over now.', too_many_rooms: 'You already have 3 battles going. Finish one first!' };
+  const oops = e => toast(BMSG[e && e.code] || P.say(e));
   const other = r => (r.me === 'a' ? r.b : r.a) || {};
   const refreshArena = () => { if (currentTab === 'games' && playView === 'arena') render(); };
 
