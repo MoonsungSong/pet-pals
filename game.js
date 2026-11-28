@@ -1566,6 +1566,7 @@ function startPetAnim(pet) {
   // Pets with a tail: the tail area bends smoothly from where it joins the body, so the whole tail wags.
   const tail = (window.PET_TAILS || {})[pet.species] || null;
   let lid = null;                     // skin colour around each eye, used for eyelids
+  let cheekOK = [true, true];         // only blush where the cheek is on the pet (not floating in the air)
   const t0 = performance.now();
   const STEP = 2;
   let nextBlink = 1.5 + Math.random() * 2, blinkUntil = 0;
@@ -1581,6 +1582,12 @@ function startPetAnim(pet) {
       const o = off.getContext('2d');
       o.drawImage(img, 0, 0);
       const r = eyes.s * img.naturalWidth;
+      const opaque = (u, v) => { const d = o.getImageData(Math.round(u * img.naturalWidth), Math.round(v * img.naturalHeight), 1, 1).data; return d[3] > 200; };
+      const ratio0 = img.naturalWidth / img.naturalHeight, R0 = eyes.s * 1.45;
+      cheekOK = ['l', 'r'].map((k, i) => {
+        const sg = i ? 1 : -1, u = eyes[k][0] + sg * R0 * 0.9, v = eyes[k][1] + R0 * 1.5 * ratio0;
+        return opaque(u, v) && opaque(u + sg * R0 * 0.9, v) && opaque(u - sg * R0 * 0.9, v);
+      });
       lid = ['l', 'r'].map(k => {
         const cx = eyes[k][0] * img.naturalWidth, cy = eyes[k][1] * img.naturalHeight;
         for (const [dx, dy] of [[0, -2.6], [0, -3.2], [k === 'l' ? -2.6 : 2.6, 0], [0, 2.6]]) {
@@ -1687,6 +1694,7 @@ function startPetAnim(pet) {
       if (mood === 'happy' || patted) {          // rosy cheeks
         ctx.fillStyle = 'rgba(255,120,150,.35)';
         for (const [i, q] of pts.entries()) {
+          if (!cheekOK[i]) continue;
           ctx.beginPath();
           ctx.ellipse(q.x + (i ? 1 : -1) * R * 0.9, q.y + R * 1.5, R * 0.9, R * 0.5, 0, 0, Math.PI * 2);
           ctx.fill();
@@ -1706,7 +1714,7 @@ function startPetAnim(pet) {
       }
       if (face !== 'open') {
         pts.forEach((q, i) => {
-          const r = R * q.k;
+          const r = R * q.k * (eyes.sl && !i ? eyes.sl / eyes.s : 1);   // "sl": a smaller far-side left eye
           const col = lid[i] || lid[1 - i];
           if (!col) return;
           ctx.fillStyle = col;
