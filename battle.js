@@ -241,6 +241,69 @@
     run({ mode: 'cpu', side: 0, b: newBattle(team, foe, (Math.random() * 2e9) | 0), names: ['You', 'Computer'] });
   }
 
+  // ---------- Faces: hurt (squeezed eyes + red flash), tired (droopy eyes), fainted (X eyes) ----------
+  const faceCache = {}, faceWaiting = {};
+  function facePic(species, mood) {
+    const src = SPECIES[species].img;
+    if (mood === 'ok') return src;
+    const key = species + '|' + mood;
+    if (faceCache[key]) return faceCache[key];
+    if (!faceWaiting[species]) {
+      faceWaiting[species] = true;
+      const img = new Image();
+      img.onload = () => { for (const m of ['hurt', 'tired', 'faint']) faceCache[species + '|' + m] = makeFace(img, species, m); draw(); };
+      img.src = src;
+    }
+    return src;
+  }
+  function makeFace(img, species, mood) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const c = cv.getContext('2d');
+    c.drawImage(img, 0, 0);
+    const eyes = (window.PET_EYES || {})[species];
+    if (eyes) {
+      const keys = eyes.l[0] === eyes.r[0] && eyes.l[1] === eyes.r[1] ? ['r'] : ['l', 'r'];
+      for (const k of keys) {
+        const x = eyes[k][0] * W, y = eyes[k][1] * H;
+        const r = eyes.s * W * 1.45 * (k === 'l' && eyes.sl ? eyes.sl / eyes.s : 1);
+        let lid = null;                                      // fur colour just around the eye
+        for (const [dx, dy] of [[0, -2.6], [0, -3.2], [k === 'l' ? -2.6 : 2.6, 0], [0, 2.6]]) {
+          const d = c.getImageData(Math.round(x + dx * r / 1.45), Math.round(y + dy * r / 1.45), 1, 1).data;
+          if (d[3] > 200) { lid = `rgb(${d[0]},${d[1]},${d[2]})`; break; }
+        }
+        if (eyes.c) lid = eyes.c;
+        if (!lid) continue;
+        c.fillStyle = lid; c.strokeStyle = eyes.k || '#3b2a2a'; c.lineWidth = Math.max(2, r * 0.32); c.lineCap = 'round'; c.lineJoin = 'round';
+        if (mood === 'tired') {                              // heavy, droopy eyelid over the top half
+          c.beginPath(); c.arc(x, y, r * 1.08, Math.PI, 0); c.closePath(); c.fill();
+          c.beginPath(); c.moveTo(x - r, y); c.lineTo(x + r, y); c.stroke();
+          continue;
+        }
+        c.beginPath(); c.arc(x, y, r * 1.1, 0, Math.PI * 2); c.fill();
+        c.beginPath();
+        if (mood === 'faint') {                              // dizzy X eyes
+          c.moveTo(x - r * 0.7, y - r * 0.7); c.lineTo(x + r * 0.7, y + r * 0.7);
+          c.moveTo(x + r * 0.7, y - r * 0.7); c.lineTo(x - r * 0.7, y + r * 0.7);
+        } else {                                             // squeezed shut: > <
+          const s = (keys.length === 2 ? (k === 'l' ? 1 : -1) : -1);
+          c.moveTo(x - s * r * 0.75, y - r * 0.6); c.lineTo(x + s * r * 0.6, y); c.lineTo(x - s * r * 0.75, y + r * 0.6);
+        }
+        c.stroke();
+      }
+    }
+    if (mood === 'hurt') {                                   // red "ouch" flash
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = 'rgba(255,60,60,.32)'; c.fillRect(0, 0, W, H);
+    }
+    if (mood === 'faint') {
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = 'rgba(120,110,130,.35)'; c.fillRect(0, 0, W, H);
+    }
+    return cv.toDataURL();
+  }
+  const moodOf = (v, s, f) => f.hp <= 0 ? 'faint' : v.hurt && v.hurt[s] ? 'hurt' : f.hp < f.maxHp * 0.25 ? 'tired' : 'ok';
+
   // ---------- Battle screen ----------
   let view = null;   // the battle on screen right now
   function run(v) {
@@ -264,7 +327,7 @@
           <div class="bhp"><i style="width:${pct}%;background:${pct > 50 ? '#4cc26a' : pct > 20 ? '#f0b400' : '#e0434f'}"></i></div>
           <small>${f.hp} / ${f.maxHp} HP</small>
           <div class="bdots">${b.sides[s].team.map((t, i) => `<span class="${t.hp <= 0 ? 'out' : i === b.sides[s].cur ? 'now' : ''}"></span>`).join('')}</div></div>
-        <img class="bf-pic" src="${SPECIES[f.snap.species].img}" alt=""></div>`;
+        <img class="bf-pic ${moodOf(v, s, f)}" src="${facePic(f.snap.species, moodOf(v, s, f))}" alt="">${moodOf(v, s, f) === 'faint' ? '<span class="bdizzy">💫</span>' : moodOf(v, s, f) === 'hurt' ? '<span class="bsweat">💦</span>' : ''}</div>`;
     };
     const mine = cur(b, me);
     const canAct = !b.over && !v.busy && !v.sent;
@@ -322,6 +385,7 @@
       else if (e.t === 'faint') line = `😵 ${nm(e.s)} fainted!`;
       else if (e.t === 'send') line = `👉 ${who}${nm(e.s)} jumps in!`;
       if (line) v.log.push(line);
+      if (e.t === 'hit') { v.hurt = v.hurt || {}; v.hurt[e.s] = true; }
       draw();
       if (e.t === 'hit') {
         const el = document.getElementById('bf' + e.s);
@@ -329,6 +393,7 @@
       }
       if (e.t === 'end') break;
       await wait(e.t === 'move' ? 650 : 800);
+      if (e.t === 'hit' && v.hurt) { v.hurt[e.s] = false; }
     }
     v.busy = false;
     if (v.b.over) finish(v);
@@ -397,5 +462,5 @@
     }
   }
 
-  window.PetBattle = { TYPES, STRONG, mult, fighter, newBattle, play, arenaHTML, wireArena, pickTeam, live, current: () => view, typeOf };
+  window.PetBattle = { TYPES, STRONG, mult, fighter, newBattle, play, arenaHTML, wireArena, pickTeam, live, current: () => view, redraw: () => draw(), typeOf };
 })();
