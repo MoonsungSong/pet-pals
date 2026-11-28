@@ -1056,7 +1056,7 @@ function floatText(text) {
   const el = document.createElement('div');
   el.className = 'float';
   el.textContent = text;
-  el.style.left = (45 + Math.random() * 10) + '%';
+  el.style.left = ((petPos && currentTab === 'room' ? petPos.x : 50) - 5 + Math.random() * 10) + '%';
   el.style.top = '35%';
   room.appendChild(el);
   setTimeout(() => el.remove(), 1200);
@@ -1269,11 +1269,47 @@ function toggleSleep() {
   // In the room the pet walks over to its bed first, then falls asleep.
   if (!pet.sleeping && wrap && currentTab === 'room') {
     petWalking = true;
+    petPos = null; wrap.style.left = wrap.style.bottom = wrap.style.transition = ''; wrap.classList.remove('flip');
     wrap.classList.add('walking', 'in-bed');
     setTimeout(() => { petWalking = false; if (activePet() === pet && !pet.sleeping) finish(); }, 1300);
   } else finish();
 }
 let petWalking = false, petLeavingBed = false;
+
+// Wandering: while awake in the room, the pet strolls to a new spot every few seconds
+// and turns to face the way it is walking.
+let petPos = null;   // { x: % from left, b: % from bottom, flip }
+function placePet() {
+  const w = $('#petWrap');
+  if (!w || !petPos) return;
+  w.style.transition = 'none';
+  w.style.left = petPos.x + '%'; w.style.bottom = petPos.b + '%';
+  w.classList.toggle('flip', petPos.flip);
+  void w.offsetWidth; w.style.transition = '';
+}
+function wander() {
+  setTimeout(wander, 3500 + Math.random() * 5000);
+  const w = $('#petWrap'), room = $('#room'), pet = activePet();
+  if (!w || !room || !pet || pet.sleeping || petWalking || petLeavingBed || currentTab !== 'room' || document.hidden) return;
+  if (w.classList.contains('in-bed') || w.classList.contains('walking')) return;
+  if (performance.now() - petPatAt < 2500) return;       // stays put for a moment after a pat
+  if (Math.random() < 0.25) return;                        // sometimes it just stands and looks around
+  const W = room.clientWidth, cur = petPos ? petPos.x : 50;
+  let x = 40 + Math.random() * 36;
+  if (Math.abs(x - cur) < 8) x = cur < 58 ? cur + 14 : cur - 14;
+  const b = 2 + Math.random() * 9;
+  const dist = Math.abs(x - cur) / 100 * W, dur = Math.max(0.9, dist / 65);
+  const look = ((window.PET_EYES || {})[pet.species] || {}).f;
+  const natural = look == null ? -1 : look;                // which way the picture faces (-1 left, 1 right, 0 front)
+  const flip = natural === 0 ? false : (x > cur ? natural < 0 : natural > 0);
+  petPos = { x, b, flip };
+  w.classList.toggle('flip', flip);
+  w.style.transition = `left ${dur}s linear, bottom ${dur}s linear, transform 1.2s ease-in-out`;
+  w.style.left = x + '%'; w.style.bottom = b + '%';
+  w.classList.add('walking');
+  setTimeout(() => { w.classList.remove('walking'); w.style.transition = ''; }, dur * 1000);
+}
+setTimeout(wander, 3000);
 
 let lastPat = 0;
 function patPet() {
@@ -1346,9 +1382,11 @@ function renderRoom() {
     $('#goEggs').onclick = () => go('eggs');
   }
   updateRoom(true);
+  if (pet && !pet.sleeping && !petLeavingBed) placePet();
   // Just woke up: hop out of bed and walk back to the middle of the room.
   if (petLeavingBed && pet) {
     petLeavingBed = false;
+    petPos = null;
     const w = $('#petWrap');
     requestAnimationFrame(() => requestAnimationFrame(() => {
       w.classList.add('walking'); w.classList.remove('in-bed');
@@ -1499,6 +1537,8 @@ function startPetAnim(pet) {
     ctx.clearRect(0, 0, 200, 240);
     ctx.translate(100, 232 + drop);
     ctx.rotate(tilt);
+    const flipX = wrap.classList.contains('flip');   // walking the other way: draw the pet turned around
+    if (flipX) ctx.scale(-1, 1);
     if (mood === 'sad') ctx.filter = 'saturate(0.8)';
     const walking = wrap.classList.contains('walking');
     // Tail wag (side to side): fast and wide when happy or walking, gentle when ok, slow when sad, still when asleep.
@@ -1611,7 +1651,9 @@ function startPetAnim(pet) {
       : mood === 'happy' ? '❤️' : mood === 'sad' ? '😢' : '';
     bubbleT += 1 / 60;
     if (icon && (mood !== 'happy' || patted || (bubbleT % 4) < 2.2)) {
+      if (flipX) ctx.scale(-1, 1);              // the bubble and its emoji are never mirrored
       const top = map(0.78, 0.05);
+      if (flipX) top.x = -top.x;
       const pop = Math.min(1, ((bubbleT % 4) * 4)) * (1 + 0.05 * Math.sin(t * 6));
       const bx = Math.min(68, top.x + 18), by = Math.max(-214, top.y - 4);
       ctx.save();

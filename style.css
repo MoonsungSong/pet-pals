@@ -990,3 +990,6 @@ h2::after { content: ' ✦'; color: #b8a8e8; }
 .tside.conf { border-color: #2f8f3f; background: #f2fff0; box-shadow: 0 0 0 3px rgba(47, 143, 63, .3); }
 #tabBlock { position: fixed; inset: 0; z-index: 500; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(60, 40, 20, .7); text-align: center; }
 .music-btn + .chat-btn { margin-left: 0; }
+/* wandering: the pet turns around to face where it walks */
+.pet-wrap > svg { transition: scale .25s; }
+.pet-wrap.flip > svg { scale: -1 1; }
