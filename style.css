@@ -993,3 +993,7 @@ h2::after { content: ' ✦'; color: #b8a8e8; }
 /* wandering: the pet turns around to face where it walks */
 .pet-wrap > svg { transition: scale .25s; }
 .pet-wrap.flip > svg { scale: -1 1; }
+/* petting: rub your pet with a hand */
+.pet-wrap { touch-action: none; }
+.pet-hand { position: absolute; z-index: 70; font-size: 2.4rem; pointer-events: none; transform: translate(-30%, -60%) rotate(-15deg); animation: rub .35s ease-in-out infinite alternate; filter: drop-shadow(0 3px 3px rgba(0,0,0,.2)); }
+@keyframes rub { from { rotate: -10deg; } to { rotate: 12deg; } }

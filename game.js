@@ -1292,7 +1292,7 @@ function wander() {
   const w = $('#petWrap'), room = $('#room'), pet = activePet();
   if (!w || !room || !pet || pet.sleeping || petWalking || petLeavingBed || currentTab !== 'room' || document.hidden) return;
   if (w.classList.contains('in-bed') || w.classList.contains('walking')) return;
-  if (performance.now() - petPatAt < 2500) return;       // stays put for a moment after a pat
+  if (performance.now() - petPatAt < 2500 || Date.now() < pettingUntil) return;   // stays put while being petted
   if (Math.random() < 0.25) return;                        // sometimes it just stands and looks around
   const W = room.clientWidth, cur = petPos ? petPos.x : 50;
   let x = 40 + Math.random() * 36;
@@ -1311,8 +1311,49 @@ function wander() {
 }
 setTimeout(wander, 3000);
 
+// Petting: press on your pet and rub back and forth. A hand follows your finger,
+// the pet closes its eyes happily and hearts pop out. Each rub = +1 😊.
+let pettingUntil = 0;
+function setupPetting() {
+  const w = $('#petWrap'), room = $('#room');
+  if (!w || !room) return;
+  let hand = null, lastX = 0, lastY = 0, rubbed = 0, lastRub = 0;
+  const place = e => { const r = room.getBoundingClientRect(); hand.style.left = (e.clientX - r.left) + 'px'; hand.style.top = (e.clientY - r.top) + 'px'; };
+  w.addEventListener('pointerdown', e => {
+    const pet = activePet();
+    if (!pet || pet.sleeping) return;
+    try { w.setPointerCapture(e.pointerId); } catch (err) {}
+    hand = document.createElement('div'); hand.className = 'pet-hand'; hand.textContent = '✋';
+    room.appendChild(hand); place(e);
+    lastX = e.clientX; lastY = e.clientY; rubbed = 0;
+  });
+  w.addEventListener('pointermove', e => {
+    if (!hand) return;
+    place(e);
+    rubbed += Math.hypot(e.clientX - lastX, e.clientY - lastY);
+    lastX = e.clientX; lastY = e.clientY;
+    const pet = activePet();
+    if (!pet || pet.sleeping) return;
+    petPatAt = performance.now();                  // happy squinty face while being petted
+    pettingUntil = Date.now() + 1500;
+    if (rubbed > 70 && Date.now() - lastRub > 450) {
+      rubbed = 0; lastRub = Date.now();
+      pet.happiness = clamp(pet.happiness + 1);
+      floatText(['💕', '💖', '✨', '😊'][Math.floor(Math.random() * 4)]);
+      updateRoom();
+      const sp = $('#speech');
+      if (sp && !petNeed(pet)) sp.textContent = ['I love pets! 💕', 'Mmm, that feels nice!', 'More please! 😊'][Math.floor(Math.random() * 3)];
+      save();
+    }
+  });
+  const end = () => { if (hand) { hand.remove(); hand = null; } };
+  w.addEventListener('pointerup', end);
+  w.addEventListener('pointercancel', end);
+}
+
 let lastPat = 0;
 function patPet() {
+  if (Date.now() < pettingUntil) return;          // that was a rub, not a tap
   const pet = activePet();
   if (!pet || pet.sleeping) return;
   const now = Date.now();
@@ -1378,6 +1419,7 @@ function renderRoom() {
     screen.querySelectorAll('[data-care]').forEach(b => b.onclick = () => careAction(b.dataset.care));
     $('#speech').onclick = () => { const need = petNeed(activePet()); if (need) careAction(need); else patPet(); };
     $('#petWrap').onclick = patPet;
+    setupPetting();
   } else {
     $('#goEggs').onclick = () => go('eggs');
   }
