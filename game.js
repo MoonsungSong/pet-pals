@@ -368,7 +368,7 @@ const DECOR = [
   { id: 'window',   type: 'item', name: 'Window',      icon: '🪟', cost: 90,  level: 3,  left: 72, top: 8,    size: 3 },
   { id: 'clock',    type: 'item', name: 'Clock',       icon: '🕰️', cost: 100, level: 4,  left: 31, top: 3,    size: 2.2 },
   { id: 'books',    type: 'item', name: 'Books',       icon: '📚', cost: 140, level: 5,  left: 84, bottom: 32, size: 2.6 },
-  { id: 'fishtank', type: 'item', name: 'Fish Tank',   icon: '🐠', cost: 200, level: 6,  left: 53, bottom: 34, size: 2.4 },
+  { id: 'fishtank', type: 'item', name: 'Fish Tank',   icon: '🐠', cost: 200, level: 6,  left: 53, bottom: 34, size: 3.2 },
   { id: 'lantern',  type: 'item', name: 'Lantern',     icon: '🏮', cost: 110, level: 7,  left: 60, top: 0,    size: 2.2 },
   { id: 'tree',     type: 'item', name: 'Little Tree', icon: '🎄', cost: 300, level: 8,  left: 2,  bottom: 4,  size: 3.4 },
   { id: 'trophy',   type: 'item', name: 'Trophy',      icon: '🏆', cost: 400, level: 10, left: 28, top: 12,   size: 2.2 },
@@ -403,12 +403,26 @@ const DECOR = [
   { id: 'rug_pink',    type: 'item', rug: true, name: 'Round Pink Rug', cost: 30,  level: 1, css: 'radial-gradient(#ffd1e3 40%,#ffb3d1 41% 55%,#ffd1e3 56%)' },
   { id: 'rug_rainbow', type: 'item', rug: true, name: 'Rainbow Rug',    cost: 120, level: 4, css: 'repeating-radial-gradient(#ff9a9a 0 8px,#ffd27f 8px 16px,#a8e6a1 16px 24px,#8fd3ff 24px 32px,#c8a8ff 32px 40px)' },
   { id: 'rug_star',    type: 'item', rug: true, name: 'Starry Rug',     cost: 260, level: 9, css: 'radial-gradient(#fff 1.5px,transparent 2.5px) 0 0/14px 14px,#3a3f7a' },
-  { id: 'rug_heart', type: 'item', rug: true, name: 'Heart Rug', cost: 80, level: 3, css: 'radial-gradient(#ffb3c7 30%,#ff8fb0 31% 45%,#ffd1e0 46%)' },
-  { id: 'rug_leaf', type: 'item', rug: true, name: 'Leaf Rug', cost: 150, level: 6, css: 'repeating-radial-gradient(#bfe6a8 0 8px,#9fd486 8px 16px)' },
+  { id: 'rug_heart', type: 'item', rug: true, name: 'Heart Rug', cost: 80, level: 3, shape: 'heart', css: 'radial-gradient(#ffd1e0 22%,#ff8fb0 23% 34%,#ffb3c7 35%)' },
+  { id: 'rug_leaf', type: 'item', rug: true, name: 'Leaf Rug', cost: 150, level: 6, shape: 'leaf', css: 'linear-gradient(transparent 46%,#6fae52 46% 54%,transparent 54%),repeating-linear-gradient(60deg,transparent 0 14px,rgba(111,174,82,.35) 14px 16px),linear-gradient(#bfe6a8,#9fd486)' },
   { id: 'rug_royal', type: 'item', rug: true, name: 'Royal Rug', cost: 700, level: 28, css: 'radial-gradient(#ffe38a 25%,#c0303c 26% 48%,#ffd23f 49% 54%,#c0303c 55%)' },
 ];
 // Painted furniture art (more pieces get pictures later; the rest still use their emoji).
 for (const id of ['plant', 'picture', 'couch', 'window', 'clock', 'books']) DECOR.find(d => d.id === id).img = `assets/decor/${id}.png?v=1`;
+// Fish tank drawing: glass tank with water, sand, plants, fish and bubbles.
+const FISHTANK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">
+<rect x="6" y="84" width="108" height="14" rx="3" fill="#a8743f"/><rect x="6" y="84" width="108" height="4" fill="#c48a4f"/>
+<rect x="10" y="14" width="100" height="70" rx="6" fill="#bfe9ff" stroke="#7fb8d8" stroke-width="3"/>
+<rect x="12" y="24" width="96" height="58" rx="4" fill="#5ec2f0"/>
+<rect x="12" y="24" width="96" height="6" fill="#8ad6f7"/>
+<path d="M12 82 Q30 72 50 78 T108 76 V82 Z" fill="#f2d49b"/>
+<path d="M28 80 C22 66 32 58 26 44 M28 80 C34 68 26 60 34 50" stroke="#3fa05a" stroke-width="4" fill="none" stroke-linecap="round"/>
+<path d="M92 80 C88 70 96 62 90 52" stroke="#2f8a4a" stroke-width="4" fill="none" stroke-linecap="round"/>
+<g><ellipse cx="62" cy="46" rx="11" ry="7" fill="#ff9a3c"/><path d="M72 46 L82 39 L82 53 Z" fill="#ff7a2a"/><circle cx="57" cy="44" r="2" fill="#2b1d22"/></g>
+<g><ellipse cx="80" cy="64" rx="8" ry="5" fill="#ffd23f"/><path d="M72 64 L65 59 L65 69 Z" fill="#f0b400"/><circle cx="84" cy="63" r="1.6" fill="#2b1d22"/></g>
+<g fill="#ffffff" opacity=".8"><circle cx="50" cy="36" r="2.5"/><circle cx="46" cy="30" r="1.8"/><circle cx="96" cy="40" r="2"/></g>
+<rect x="16" y="18" width="8" height="58" rx="4" fill="#ffffff" opacity=".25"/></svg>`;
+DECOR.find(d => d.id === 'fishtank').img = 'data:image/svg+xml,' + encodeURIComponent(FISHTANK_SVG);
 const decorPic = (d, h) => d.img ? `<img class="decor-img" src="${d.img}" alt="" style="height:${h}">` : d.icon;
 
 
@@ -1448,7 +1462,7 @@ function renderRoom() {
     <div class="room ${pet && pet.sleeping ? 'night' : ''}" id="room">
       <div class="wall" style="background:${wall.css}"></div>
       <div class="floor" style="background:${floor.css}"></div>
-      ${items.map(d => d.rug ? `<div class="rug" title="${d.name}" style="background:${d.css}"></div>` : `<div class="decor" title="${d.name}" style="left:${d.left}%;transform:translateX(-${d.left}%);${d.top != null ? `top:${d.top}%;z-index:1` : `bottom:${d.bottom}%;z-index:${Math.round(50 - d.bottom)}`};font-size:${(d.size * 1.4).toFixed(2)}rem">${decorPic(d, '1.3em')}</div>`).join('')}
+      ${items.map(d => d.rug ? `<div class="rug${d.shape ? ' shape-' + d.shape : ''}" title="${d.name}" style="background:${d.css}"></div>` : `<div class="decor" title="${d.name}" style="left:${d.left}%;transform:translateX(-${d.left}%);${d.top != null ? `top:${d.top}%;z-index:1` : `bottom:${d.bottom}%;z-index:${Math.round(50 - d.bottom)}`};font-size:${(d.size * 1.4).toFixed(2)}rem">${decorPic(d, '1.3em')}</div>`).join('')}
       <div class="decor bed" title="${bed.name}" style="left:1%;bottom:25%;z-index:22">${bedSVG(bed.id, 190)}</div>
       ${pet ? `<div class="pet-wrap${pet.sleeping || petLeavingBed ? ' in-bed' : ''}" id="petWrap"></div>`
             : `<div class="no-pet"><p>Your room is empty! Hatch an egg to get a pet.</p><button class="btn" id="goEggs">🥚 Go to eggs</button></div>`}
@@ -1799,7 +1813,7 @@ function renderShop() {
   } else {
     cards = DECOR.filter(d => (shopTab === 'decor') === (d.type === 'item' || d.type === 'bed')).map(d => {
       const locked = state.level < d.level, owned = state.decor.owned.includes(d.id);
-      const pic = d.type === 'bed' ? `<div class="ci">${bedSVG(d.id, 96)}</div>` : d.icon ? `<div class="ci">${decorPic(d, '2.6rem')}</div>` : `<div class="swatch${d.rug ? ' round' : ''}" style="background:${d.css}"></div>`;
+      const pic = d.type === 'bed' ? `<div class="ci">${bedSVG(d.id, 96)}</div>` : d.icon ? `<div class="ci">${decorPic(d, '2.6rem')}</div>` : `<div class="swatch${d.rug ? ' round' : ''}${d.shape ? ' shape-' + d.shape : ''}" style="background:${d.css}"></div>`;
       let btn;
       if (!owned) btn = locked ? lockBtn(d) : buyBtn(d);
       else if (d.type === 'item') btn = state.decor.placed.includes(d.id)
