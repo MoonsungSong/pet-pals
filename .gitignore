@@ -8,3 +8,4 @@ Gemini_Generated_Image*.jpeg
 online/setup.sql
 online/chat.sql
 online/fix-dupes.sql
+online/battle.sql

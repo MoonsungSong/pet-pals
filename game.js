@@ -1887,7 +1887,7 @@ const GAMES = {
   bakery:  { job: true, icon: '🎂', name: 'Cake Bakery', desc: 'Stack the cake layers and add the candle.', max: 110, level: 35, run: r => runJob(r, 'bakery') },
 };
 
-let playView = 'jobs';   // Play page: 'jobs' (Pet Town) or 'games' (Arcade)
+let playView = 'jobs';   // Play page: 'jobs' (Pet Town), 'games' (Arcade) or 'arena' (Battles)
 const TILE_HUES = [350, 28, 48, 140, 190, 215, 265, 300];
 
 function renderGames() {
@@ -1914,13 +1914,16 @@ function renderGames() {
   screen.innerHTML = `<h2>Play</h2>
     <div class="play-switch">
       <button type="button" data-pv="jobs" class="${jobs ? 'active' : ''}"><span>🏙️</span>Pet Town<small>Jobs</small></button>
-      <button type="button" data-pv="games" class="${!jobs ? 'active' : ''}"><span>🕹️</span>Arcade<small>Games</small></button>
+      <button type="button" data-pv="games" class="${playView === 'games' ? 'active' : ''}"><span>🕹️</span>Arcade<small>Games</small></button>
+      <button type="button" data-pv="arena" class="${playView === 'arena' ? 'active' : ''}"><span>⚔️</span>Arena<small>Battles</small></button>
     </div>
-    ${pet ? `<div class="energy-pill">⚡ ${esc(pet.name)}'s energy: <b>${Math.round(pet.energy)}</b> · each play uses ${GAME_ENERGY_COST}</div>` : ''}
+    ${playView === 'arena' && window.PetBattle ? PetBattle.arenaHTML() : `
+    ${pet && playView !== 'arena' ? `<div class="energy-pill">⚡ ${esc(pet.name)}'s energy: <b>${Math.round(pet.energy)}</b> · each play uses ${GAME_ENERGY_COST}</div>` : ''}
     <div class="play-scene ${jobs ? 'town' : 'arcade'}">
       <div class="play-sign">${jobs ? '🏙️ Pet Town · pick a job!' : '🕹️ Pet Arcade · pick a game!'} <small>${open}/${list.length} open</small></div>
       <div class="ptiles">${list.map(tile).join('')}</div>
-    </div>`;
+    </div>`}`;
+  if (playView === 'arena' && window.PetBattle) PetBattle.wireArena(screen);
   screen.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { playView = b.dataset.pv; renderGames(); });
   screen.querySelectorAll('[data-game]').forEach(b => b.onclick = () => startGame(b.dataset.game));
   screen.querySelectorAll('[data-locked]').forEach(b => b.onclick = () => { const g = GAMES[b.dataset.locked]; toast(`🔒 ${g.name} opens at level ${g.level}! ${g.desc}`); });

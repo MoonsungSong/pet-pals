@@ -11,6 +11,8 @@
   const PICS = ['sprout', 'puff', 'bubbl', 'cinder', 'flurr', 'gummy', 'petal', 'chirpy', 'bony', 'frosty', 'luna', 'clover'];
   const petImg = id => `assets/pets/${id}.png?v=3`;
   const MSG = {
+    pick_3_pets: 'Pick up to 3 different pets for your team.',
+    bad_move: "That move didn't work. Try again!",
     bad_club_code: "That club code isn't right. Ask your friend for the secret code!",
     bad_nickname: 'Pick a name with 2 to 16 letters.',
     bad_pin: 'Your PIN must be 4 to 8 numbers.',
@@ -88,6 +90,11 @@
           const c = document.createElement('script');
           c.src = window.PETPALS_CHAT_SRC;
           document.body.appendChild(c);
+        }
+        if (window.PETPALS_BATTLE_SRC) {               // live pet battles with friends
+          const bt = document.createElement('script');
+          bt.src = window.PETPALS_BATTLE_SRC;
+          document.body.appendChild(bt);
         }
       };
       document.body.appendChild(f);
