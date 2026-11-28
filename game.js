@@ -521,7 +521,7 @@ function newState() {
   const now = Date.now();
   return {
     v: 1, coins: 100, xp: 0, level: 1, lastTick: now,
-    pets: [], activeId: null, nextId: 1,
+    pets: [], activeId: null, nextId: 1, poops: [], poopDue: 0,
     inv: { food: { apple: 3 }, drink: { water: 3 } },
     toys: ['ball'],
     decor: { owned: ['wall_plain', 'floor_wood', 'basket'], placed: [], wall: 'wall_plain', floor: 'floor_wood', bed: 'basket' },
@@ -547,6 +547,7 @@ function loadState() {
       s.profile = Object.assign({ name: 'Pet Pal', avatar: null, fav: null, joined: Date.now() }, s.profile);
       s.stats = Object.assign({ hatched: 0, fed: 0, drinks: 0, toys: 0, coinsEarned: 0 }, s.stats);
       if (!s.decor.bed) s.decor.bed = 'basket';
+      if (!Array.isArray(s.poops)) s.poops = [];
       return s;
     }
   } catch (e) { /* storage blocked or save broken: start fresh */ }
@@ -1169,6 +1170,7 @@ function simulate(dt, factor = 1, quiet = false) {
     } else {
       for (const k of Object.keys(RATES)) pet[k] -= RATES[k] * m * dt;
       if (pet.hunger <= 0 || pet.thirst <= 0) pet.happiness -= 0.15 * m * dt;
+      if (isActive && state.poops && state.poops.length) pet.happiness -= 0.01 * state.poops.length * dt;   // a messy room is no fun
       // A well cared-for pet slowly grows on its own.
       if (isActive && STAT_INFO.every(s => pet[s.key] >= 50)) pet.pxp += 0.15 * dt;
     }
@@ -1220,6 +1222,7 @@ function useItem(kind, id) {
     addXP(3);
     state.stats[kind === 'food' ? 'fed' : 'drinks']++;
     floatText(item.icon); setTimeout(() => floatText('😋'), 250);
+    if (!state.poopDue && Math.random() < (kind === 'food' ? 0.6 : 0.3)) state.poopDue = Date.now() + (20 + Math.random() * 30) * 1000;
   }
   bouncePet();
   updateRoom(true);
@@ -1275,6 +1278,55 @@ function toggleSleep() {
   } else finish();
 }
 let petWalking = false, petLeavingBed = false;
+
+// Poop! A little while after eating (sometimes drinking), the pet makes a poop in the room.
+// Tap it to clean it up: +2 🪙 and a happier pet. Poops left lying around make the pet a bit sad.
+const MAX_POOPS = 5;
+function checkPoop() {
+  if (!state.poopDue || Date.now() < state.poopDue) return;
+  const pet = activePet();
+  if (!pet || pet.sleeping || activeGame) return;           // waits until the pet is awake and not playing
+  state.poopDue = 0;
+  if (!state.poops) state.poops = [];
+  if (state.poops.length >= MAX_POOPS) return;
+  const inRoom = currentTab === 'room' && $('#petWrap');
+  const px = inRoom && petPos ? petPos.x : 40 + Math.random() * 36;
+  const side = petPos && petPos.flip ? -1 : 1;              // drop it behind the pet
+  state.poops.push({ x: Math.max(36, Math.min(84, px + side * (8 + Math.random() * 6))), b: 3 + Math.random() * 8 });
+  if (inRoom) { drawPoops(true); floatText('😳'); updateRoom(); }
+  else toast(`💩 ${pet.name} made a poop! Go clean it up.`);
+  save();
+}
+function drawPoops(fresh = false) {
+  const room = $('#room');
+  if (!room) return;
+  room.querySelectorAll('.poop').forEach(e => e.remove());
+  (state.poops || []).forEach((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'poop' + (fresh && i === state.poops.length - 1 ? ' new' : '');
+    b.style.left = p.x + '%'; b.style.bottom = p.b + '%';
+    b.setAttribute('aria-label', 'Clean up the poop');
+    b.innerHTML = '<span class="stink">〰️</span>💩';
+    b.onclick = e => { e.stopPropagation(); cleanPoop(i); };
+    room.appendChild(b);
+  });
+}
+function cleanPoop(i) {
+  if (!state.poops || !state.poops[i]) return;
+  const p = state.poops.splice(i, 1)[0];
+  state.coins += 2; state.stats.coinsEarned += 2;
+  const pet = activePet();
+  if (pet) pet.happiness = clamp(pet.happiness + 3);
+  const room = $('#room');
+  if (room) {
+    const fx = document.createElement('div');
+    fx.className = 'float'; fx.textContent = '✨ +2 🪙';
+    fx.style.left = (p.x - 4) + '%'; fx.style.top = (100 - p.b - 22) + '%';
+    room.appendChild(fx); setTimeout(() => fx.remove(), 1500);
+  }
+  if (!state.poops.length) setTimeout(() => floatText('😊'), 200);
+  drawPoops(); updateRoom(); updateHUD(); save();
+}
 
 // Wandering: while awake in the room, the pet strolls to a new spot every few seconds
 // and turns to face the way it is walking.
@@ -1425,6 +1477,7 @@ function renderRoom() {
   }
   updateRoom(true);
   if (pet && !pet.sleeping && !petLeavingBed) placePet();
+  drawPoops();
   // Just woke up: hop out of bed and walk back to the middle of the room.
   if (petLeavingBed && pet) {
     petLeavingBed = false;
@@ -1474,6 +1527,7 @@ function updateRoom(force = false) {
   const mood = petMood(pet);
   bubble.textContent = pet.sleeping ? 'Zzz... so comfy!'
     : need ? CARE.find(c => c.key === need).ask
+    : state.poops && state.poops.length ? 'Eww! Please clean up! 💩'
     : mood === 'happy' ? 'I feel great!' : 'Hi there!';
   bubble.classList.toggle('needy', !!need);
   // Only redraw the pet when its look changes, so its animation keeps playing smoothly.
@@ -3074,6 +3128,7 @@ function tick() {
   const dt = Math.min(60, (now - state.lastTick) / 1000);
   state.lastTick = now;
   simulate(dt);
+  checkPoop();
   checkEvolution();
   updateHUD();
   updateBadges();
