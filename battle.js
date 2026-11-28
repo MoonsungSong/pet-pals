@@ -318,7 +318,7 @@
   function draw() {
     const v = view;
     if (!v) return;
-    const b = v.b, me = v.side, them = 1 - me;
+    const b = v.shown || v.b, me = v.side, them = 1 - me;   // while a turn plays out, show it step by step
     const card = (s, which) => {
       const f = cur(b, s);
       const pct = Math.round(f.hp / f.maxHp * 100);
@@ -359,20 +359,31 @@
   function choose(act) {
     const v = view;
     if (!v || v.busy || v.sent || v.b.over) return;
-    if (v.mode === 'cpu') { const acts = [act, cpuChoice(v.b, 1)]; animate(play(v.b, acts)); return; }
+    if (v.mode === 'cpu') { const acts = [act, cpuChoice(v.b, 1)]; const pre = snapshot(v.b); animate(play(v.b, acts), pre); return; }
     v.sent = true; draw();
     v.send(act).catch(() => { v.sent = false; draw(); });
   }
 
+  // A copy of the battle from before the turn, so HP only goes down when each hit lands.
+  const snapshot = b => JSON.parse(JSON.stringify({ sides: b.sides, over: false, winner: null, turn: b.turn, seed: b.seed }));
+  function applyShown(sh, e) {
+    if (e.t === 'switch' || e.t === 'send') { sh.sides[e.s].cur = e.i; if (e.t === 'switch') cur(sh, e.s).boost = 0; }
+    else if (e.t === 'hit') cur(sh, e.s).hp = e.hp;
+    else if (e.t === 'heal') { cur(sh, e.s).hp = e.hp; cur(sh, e.s).uses--; }
+    else if (e.t === 'boost') { cur(sh, e.s).boost++; cur(sh, e.s).uses--; }
+  }
+
   // Show a turn's events one by one.
-  async function animate(events) {
+  async function animate(events, pre) {
     const v = view;
     if (!v) return;
+    v.shown = pre || null;
     v.busy = true; draw();
     const wait = ms => new Promise(r => setTimeout(r, ms));
-    const nm = s => esc(cur(v.b, s).snap.name);
+    const nm = s => esc(cur(v.shown || v.b, s).snap.name);
     for (const e of events) {
       if (view !== v) return;
+      if (v.shown) applyShown(v.shown, e);
       const who = e.s === v.side ? '' : (v.mode === 'cpu' ? 'Foe ' : `${esc(v.names[1 - v.side])}'s `);
       let line = '';
       if (e.t === 'switch') line = `🔄 ${who}${nm(e.s)} jumps in!`;
@@ -395,7 +406,7 @@
       await wait(e.t === 'move' ? 650 : 800);
       if (e.t === 'hit' && v.hurt) { v.hurt[e.s] = false; }
     }
-    v.busy = false;
+    v.busy = false; v.shown = null;
     if (v.b.over) finish(v);
     draw();
   }
@@ -441,7 +452,8 @@
     if (v.applied < full.length) {
       const t = full[v.applied]; v.applied++;
       v.sent = false;
-      animate(play(v.b, [t.a, t.b])).then(() => { if (view === v && v.room) live(v.room, api); });
+      const pre = snapshot(v.b);
+      animate(play(v.b, [t.a, t.b]), pre).then(() => { if (view === v && v.room) live(v.room, api); });
       return;
     }
     const pending = room.moves[full.length];
