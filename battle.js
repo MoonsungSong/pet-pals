@@ -364,18 +364,275 @@
     v.send(act).catch(() => { v.sent = false; draw(); });
   }
 
-  // ---------- Move effects: vines, fireballs, a tackle that runs up and bumps... ----------
-  const FX = {
-    grass:  { e: ['🍃', '🌿'], vine: '#3fa05a' },
-    water:  { e: ['💧', '💦'] },
-    fire:   { e: ['🔥'] },
-    ice:    { e: ['❄️', '🧊'] },
-    candy:  { e: ['🍬', '🍭', '🍩'] },
-    spooky: { e: ['👻'] },
-    sky:    { e: ['⚡'], cloud: true },
-    cyber:  { e: ['⚡'], beam: '#3ff0ff' },
-    galaxy: { e: ['⭐', '🌟'], rain: true },
+  // ---------- Move effects: drawn with a little particle engine on a canvas over the battle field ----------
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const clamp01 = x => Math.max(0, Math.min(1, x));
+
+  function drawParticle(c, p, a) {
+    c.save();
+    c.globalAlpha = a * (p.alpha == null ? 1 : p.alpha);
+    if (p.add) c.globalCompositeOperation = 'lighter';
+    c.translate(p.x, p.y);
+    if (p.rot) c.rotate(p.rot);
+    const s = p.size * (p.grow ? 1 + (1 - a) * p.grow : (p.shrink ? a : 1));
+    c.fillStyle = p.color; c.strokeStyle = p.color;
+    switch (p.shape) {
+      case 'glow': {
+        const g = c.createRadialGradient(0, 0, 0, 0, 0, s);
+        g.addColorStop(0, p.core || '#fff'); g.addColorStop(0.35, p.color); g.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = g; c.beginPath(); c.arc(0, 0, s, 0, 7); c.fill(); break;
+      }
+      case 'drop': {
+        const ang = Math.atan2(p.vy, p.vx); c.rotate(ang - (p.rot || 0));
+        c.beginPath(); c.moveTo(s * 1.8, 0); c.quadraticCurveTo(0, -s, -s * 0.6, 0); c.quadraticCurveTo(0, s, s * 1.8, 0); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.7)'; c.beginPath(); c.arc(-s * 0.1, -s * 0.3, s * 0.3, 0, 7); c.fill(); break;
+      }
+      case 'shard':
+        c.beginPath(); c.moveTo(0, -s * 1.6); c.lineTo(s * 0.6, 0); c.lineTo(0, s * 1.6); c.lineTo(-s * 0.6, 0); c.closePath(); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.8)'; c.beginPath(); c.moveTo(0, -s * 1.6); c.lineTo(s * 0.25, 0); c.lineTo(0, s * 0.4); c.closePath(); c.fill(); break;
+      case 'leaf':
+        c.beginPath(); c.ellipse(0, 0, s * 1.4, s * 0.6, 0, 0, 7); c.fill();
+        c.strokeStyle = 'rgba(30,90,40,.6)'; c.lineWidth = 1; c.beginPath(); c.moveTo(-s * 1.3, 0); c.lineTo(s * 1.3, 0); c.stroke(); break;
+      case 'star':
+        c.beginPath();
+        for (let i = 0; i < 10; i++) { const r = i % 2 ? s * 0.45 : s, t = i * Math.PI / 5 - Math.PI / 2; c.lineTo(Math.cos(t) * r, Math.sin(t) * r); }
+        c.closePath(); c.fill(); break;
+      case 'rect':
+        c.beginPath(); c.roundRect ? c.roundRect(-s, -s * 0.35, s * 2, s * 0.7, s * 0.35) : c.rect(-s, -s * 0.35, s * 2, s * 0.7); c.fill(); break;
+      case 'ring':
+        c.lineWidth = p.width || 3; c.beginPath(); c.ellipse(0, 0, s, s * (p.squash || 1), 0, 0, 7); c.stroke(); break;
+      case 'smoke': {
+        const g = c.createRadialGradient(0, 0, 0, 0, 0, s);
+        g.addColorStop(0, p.color); g.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = g; c.beginPath(); c.arc(0, 0, s, 0, 7); c.fill(); break;
+      }
+      case 'plus':
+        c.fillRect(-s, -s * 0.3, s * 2, s * 0.6); c.fillRect(-s * 0.3, -s, s * 0.6, s * 2); break;
+      default:
+        c.beginPath(); c.arc(0, 0, s, 0, 7); c.fill();
+    }
+    c.restore();
+  }
+
+  // Runs one effect. plan(t, fx) is called every frame (t = ms since start) and can emit particles
+  // and draw things directly. Resolves when the time is up and the particles are gone.
+  function runFx(field, A, D, ms, plan) {
+    return new Promise(resolve => {
+      const fr = field.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cv = document.createElement('canvas');
+      cv.className = 'bfx-canvas'; cv.width = Math.round(fr.width * dpr); cv.height = Math.round(fr.height * dpr);
+      field.appendChild(cv);
+      const c = cv.getContext('2d');
+      const parts = [], once = {};
+      const fx = {
+        c, A, D, W: fr.width, H: fr.height,
+        emit: p => parts.push(Object.assign({ x: 0, y: 0, vx: 0, vy: 0, life: 500, age: 0, size: 4, color: '#fff', drag: 0, grav: 0, vr: 0, rot: 0 }, p)),
+        once: (k, f) => { if (!once[k]) { once[k] = true; f(); } },
+        // a point along a curved path from A to D (k = 0..1), lifted by h pixels in the middle
+        along: (k, h = 50, off = 0) => {
+          const mx = (A.x + D.x) / 2, my = (A.y + D.y) / 2 - h, u = 1 - k;
+          const x = u * u * A.x + 2 * u * k * mx + k * k * D.x, y = u * u * A.y + 2 * u * k * my + k * k * D.y;
+          const dx = 2 * u * (mx - A.x) + 2 * k * (D.x - mx), dy = 2 * u * (my - A.y) + 2 * k * (D.y - my), L = Math.hypot(dx, dy) || 1;
+          return { x: x - dy / L * off, y: y + dx / L * off, dx: dx / L, dy: dy / L };
+        },
+        burst: (x, y, n, opts) => { for (let i = 0; i < n; i++) { const a = rnd(0, Math.PI * 2), sp = rnd(opts.min || 60, opts.max || 220);
+          fx.emit(Object.assign({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, rot: rnd(0, 6), vr: rnd(-8, 8), life: rnd(350, 650), drag: 2.5 }, opts, { color: Array.isArray(opts.color) ? pick(opts.color) : opts.color })); } },
+        ring: (x, y, color, size = 40, width = 4) => fx.emit({ x, y, shape: 'ring', color, size: 6, grow: size / 6, life: 420, width, squash: 0.55 }),
+        shake: () => field.animate && field.animate([{ translate: '0 0' }, { translate: '-6px 3px' }, { translate: '5px -3px' }, { translate: '-3px 2px' }, { translate: '0 0' }], { duration: 260 }),
+      };
+      const t0 = performance.now();
+      let last = t0;
+      (function frame(now) {
+        const t = now - t0, dt = Math.min(0.05, (now - last) / 1000); last = now;
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, fr.width, fr.height);
+        if (t < ms) plan(t, fx);
+        for (let i = parts.length - 1; i >= 0; i--) {
+          const p = parts[i];
+          p.age += dt * 1000;
+          if (p.age >= p.life) { parts.splice(i, 1); continue; }
+          p.vx *= 1 - p.drag * dt; p.vy *= 1 - p.drag * dt; p.vy += p.grav * dt;
+          p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+          drawParticle(c, p, 1 - p.age / p.life);
+        }
+        if (t < ms || (parts.length && t < ms + 900)) requestAnimationFrame(frame);
+        else { cv.remove(); resolve(); }
+      })(t0);
+    });
+  }
+
+  // Each type's attack. big = the strong move (power 70).
+  const FIRE = ['#fff3b0', '#ffd23f', '#ff9a2a', '#ff5a1f', '#e0312a'];
+  const PLANS = {
+    fire: big => (t, fx) => {
+      const k = clamp01(t / 520), p = fx.along(k, 60);
+      if (k < 1) {
+        for (let i = 0; i < (big ? 5 : 3); i++) fx.emit({ x: p.x + rnd(-4, 4), y: p.y + rnd(-4, 4), vx: -p.dx * rnd(40, 120) + rnd(-30, 30), vy: -p.dy * rnd(40, 120) - rnd(20, 70),
+          shape: 'glow', core: '#fff6c8', color: pick(FIRE), size: rnd(6, big ? 14 : 10), shrink: 1, life: rnd(250, 450), add: true });
+        fx.c.save(); fx.c.globalCompositeOperation = 'lighter'; drawParticle(fx.c, { x: p.x, y: p.y, shape: 'glow', core: '#ffffff', color: '#ffb02e', size: big ? 24 : 18 }, 1); fx.c.restore();
+      } else fx.once('boom', () => {
+        fx.burst(p.x, p.y, big ? 45 : 28, { shape: 'glow', core: '#fff6c8', color: FIRE, size: 8, shrink: 1, add: true, min: 80, max: big ? 320 : 230, grav: -60 });
+        for (let i = 0; i < 6; i++) fx.emit({ x: p.x + rnd(-15, 15), y: p.y + rnd(-10, 10), vy: rnd(-50, -20), shape: 'smoke', color: 'rgba(90,80,80,.45)', size: rnd(12, 20), grow: 1.5, life: 700 });
+        fx.ring(p.x, p.y + 10, 'rgba(255,170,60,.9)', big ? 70 : 50); if (big) fx.shake();
+      });
+    },
+    water: big => (t, fx) => {
+      if (t < 560) {                                          // a curved jet of water
+        const head = clamp01(t / 380), tail = clamp01((t - 300) / 260), c = fx.c;
+        c.save(); c.lineCap = 'round';
+        for (const [w, col] of [[big ? 16 : 12, 'rgba(61,139,217,.55)'], [big ? 9 : 7, 'rgba(94,194,240,.85)'], [2.5, 'rgba(255,255,255,.9)']]) {
+          c.strokeStyle = col; c.lineWidth = w; c.beginPath();
+          for (let k = tail; k <= head + 0.001; k += 0.04) { const p = fx.along(Math.min(k, head), 45, Math.sin(k * 18 + t / 40) * 2); k === tail ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y); }
+          c.stroke();
+        }
+        c.restore();
+      }
+      if (t < 480) for (let i = 0; i < (big ? 4 : 3); i++) {
+        const k = clamp01(t / 480 - i * 0.04), p = fx.along(k, 45, rnd(-6, 6));
+        fx.emit({ x: p.x, y: p.y, vx: p.dx * 260 + rnd(-25, 25), vy: p.dy * 260 + rnd(-25, 25), shape: 'drop', color: pick(['#5ec2f0', '#3d8bd9', '#a8e2ff']), size: rnd(3.5, 6), life: 300 });
+      }
+      if (t >= 420) fx.once('splash', () => {
+        const D = fx.D;
+        fx.burst(D.x, D.y, big ? 50 : 34, { shape: 'drop', color: ['#5ec2f0', '#3d8bd9', '#a8e2ff', '#ffffff'], size: 5, min: 90, max: 260, grav: 520, drag: 1, life: 600 });
+        fx.ring(D.x, D.y + 25, 'rgba(160,220,255,.9)', 55, 4); fx.ring(D.x, D.y + 25, 'rgba(255,255,255,.8)', 35, 2); if (big) fx.shake();
+      });
+    },
+    ice: big => (t, fx) => {
+      const n = big ? 7 : 4;
+      for (let i = 0; i < n; i++) {
+        const k = clamp01((t - i * 55) / 420);
+        if (k <= 0 || k >= 1) { if (k >= 1) fx.once('hit' + i, () => fx.burst(fx.D.x + rnd(-10, 10), fx.D.y + rnd(-10, 10), 6, { shape: 'shard', color: ['#7fc4f0', '#9fd8ff', '#4a9fd8'], size: 4, min: 60, max: 160 })); continue; }
+        const p = fx.along(k, 35, (i - n / 2) * 6);
+        fx.c.save(); fx.c.shadowColor = '#7fc8ff'; fx.c.shadowBlur = 8; const rot = Math.atan2(p.dy, p.dx) + Math.PI / 2;
+        drawParticle(fx.c, { x: p.x, y: p.y, shape: 'shard', color: '#3f8fd0', size: big ? 12 : 10.5, rot }, 1);
+        drawParticle(fx.c, { x: p.x, y: p.y, shape: 'shard', color: i % 2 ? '#9fd8ff' : '#d6f1ff', size: big ? 10 : 9, rot }, 1); fx.c.restore();
+        if (Math.random() < 0.6) fx.emit({ x: p.x, y: p.y, vx: rnd(-20, 20), vy: rnd(-20, 20), shape: 'star', color: '#ffffff', size: 2.5, life: 300, shrink: 1 });
+      }
+      if (t > 420 + n * 55) fx.once('frost', () => {
+        const D = fx.D;
+        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; fx.emit({ x: D.x, y: D.y, vx: Math.cos(a) * 160, vy: Math.sin(a) * 160, drag: 5, shape: 'shard', color: '#8fd3ff', size: 9, rot: a + Math.PI / 2, life: 500 }); }
+        fx.burst(D.x, D.y, 18, { shape: 'glow', core: '#ffffff', color: 'rgba(170,225,255,.9)', size: 6, shrink: 1, add: true });
+        fx.ring(D.x, D.y + 20, 'rgba(200,240,255,.95)', 55); if (big) fx.shake();
+      });
+    },
+    grass: big => (t, fx) => {
+      const { c, A, D } = fx, vines = big ? [-1, 0, 1] : [-1, 1];
+      const g = t < 450 ? t / 450 : t < 700 ? 1 : Math.max(0, 1 - (t - 700) / 250);
+      vines.forEach((side, vi) => {
+        const pts = [];
+        const steps = Math.max(2, Math.round(28 * g));
+        for (let i = 0; i <= steps; i++) { const k = i / 28; const p = fx.along(k, 55 + side * 40, side * 60 * Math.sin(k * Math.PI) + Math.sin(k * 14 + side) * 5); pts.push(p); }
+        if (pts.length < 2) return;
+        c.lineCap = 'round'; c.lineJoin = 'round';
+        for (const [w, col] of [[big ? 11 : 9, '#2f7a3c'], [big ? 7 : 5.5, '#4caf50'], [2, 'rgba(190,240,170,.8)']]) {
+          c.strokeStyle = col; c.lineWidth = w; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke();
+        }
+        // leaves along the vine, and a curly tip
+        for (let i = 3; i < pts.length - 1; i += 4) {
+          const p = pts[i], s = (i / 4) % 2 ? 1 : -1;
+          c.save(); c.translate(p.x - p.dy * 6 * s, p.y + p.dx * 6 * s); c.rotate(Math.atan2(p.dy, p.dx) + s * 0.7);
+          c.fillStyle = '#6cc04a'; c.beginPath(); c.ellipse(0, 0, 7, 3.2, 0, 0, 7); c.fill();
+          c.strokeStyle = '#2f7a3c'; c.lineWidth = 1; c.beginPath(); c.moveTo(-6, 0); c.lineTo(6, 0); c.stroke(); c.restore();
+        }
+        const tip = pts[pts.length - 1];
+        c.strokeStyle = '#4caf50'; c.lineWidth = 3; c.beginPath(); c.arc(tip.x + tip.dy * 5, tip.y - tip.dx * 5, 5, 0, Math.PI * 1.5); c.stroke();
+        if (g >= 1) fx.once('whip' + vi, () => {
+          fx.burst(D.x, D.y, big ? 14 : 9, { shape: 'leaf', color: ['#6cc04a', '#8fd16b', '#3fa05a'], size: 5, min: 80, max: 220, grav: 120, life: 700 });
+          if (vi === 0) { fx.ring(D.x, D.y + 20, 'rgba(120,200,90,.9)', 50); if (big) fx.shake(); }
+        });
+      });
+    },
+    candy: big => (t, fx) => {
+      const n = big ? 5 : 3, COLS = ['#ff5fa8', '#ffd23f', '#5ec2f0', '#7ddc6b', '#b388ff'];
+      for (let i = 0; i < n; i++) {
+        const k = clamp01((t - i * 80) / 500); if (k <= 0) continue;
+        const p = fx.along(k, 70, (i - (n - 1) / 2) * 10);
+        if (k < 1) {
+          const { c } = fx, r = big ? 9 : 7;
+          c.save(); c.translate(p.x, p.y); c.rotate(t / 80 + i);
+          c.fillStyle = COLS[i % COLS.length]; c.beginPath(); c.arc(0, 0, r, 0, 7); c.fill();
+          c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.beginPath(); c.arc(0, 0, r * 0.55, 0, Math.PI * 1.3); c.stroke(); c.restore();
+          if (Math.random() < 0.7) fx.emit({ x: p.x, y: p.y, vx: rnd(-40, 40), vy: rnd(-40, 40), shape: 'rect', color: pick(COLS), size: 3, rot: rnd(0, 6), vr: rnd(-6, 6), life: 400 });
+        } else fx.once('pop' + i, () => fx.burst(p.x, p.y, big ? 16 : 12, { shape: 'rect', color: COLS, size: 3.5, min: 80, max: 240, grav: 300, life: 700 }));
+      }
+      if (t > 500 + n * 80) fx.once('ring', () => { fx.ring(fx.D.x, fx.D.y + 20, 'rgba(255,120,190,.9)', 50); if (big) fx.shake(); });
+    },
+    spooky: big => (t, fx) => {
+      const n = big ? 3 : 2;
+      for (let i = 0; i < n; i++) {
+        const k = clamp01((t - i * 120) / 600); if (k <= 0) continue;
+        const p = fx.along(k, 30, Math.sin(k * 10 + i) * 18);
+        if (k < 1) {
+          fx.emit({ x: p.x, y: p.y, vx: rnd(-15, 15), vy: rnd(-25, 5), shape: 'smoke', color: 'rgba(130,80,200,.55)', size: rnd(8, 13), shrink: 1, life: 450 });
+          const { c } = fx;
+          c.save(); c.translate(p.x, p.y);
+          c.fillStyle = 'rgba(245,240,255,.92)'; c.beginPath(); c.arc(0, -3, 11, Math.PI, 0); c.lineTo(11, 9);
+          for (let w = 0; w < 4; w++) c.lineTo(11 - (w + 0.5) * 5.5, w % 2 ? 9 : 4); c.lineTo(-11, 9); c.closePath(); c.fill();
+          c.fillStyle = '#3b2a5a'; c.beginPath(); c.arc(-4, -3, 2, 0, 7); c.arc(4, -3, 2, 0, 7); c.fill(); c.restore();
+        } else fx.once('boo' + i, () => { for (let j = 0; j < 8; j++) fx.emit({ x: p.x + rnd(-12, 12), y: p.y + rnd(-12, 12), vx: rnd(-40, 40), vy: rnd(-60, -10), shape: 'smoke', color: 'rgba(110,60,180,.5)', size: rnd(12, 20), grow: 1, life: 650 }); });
+      }
+      if (t > 600 + n * 120) fx.once('ring', () => { fx.ring(fx.D.x, fx.D.y + 20, 'rgba(150,100,220,.9)', 50); if (big) fx.shake(); });
+    },
+    sky: big => (t, fx) => {
+      const { c, D } = fx, cy = Math.max(26, D.y - 85), fade = Math.min(1, t / 200, (900 - t) / 200);
+      c.save(); c.globalAlpha = Math.max(0, fade);
+      for (const [dx, dy, r] of [[-26, 6, 16], [-8, -4, 20], [14, 2, 18], [30, 8, 13], [0, 10, 16]]) {
+        const g = c.createRadialGradient(D.x + dx, cy + dy - 4, 2, D.x + dx, cy + dy, r);
+        g.addColorStop(0, '#9aa3b5'); g.addColorStop(1, '#5d6476'); c.fillStyle = g; c.beginPath(); c.arc(D.x + dx, cy + dy, r, 0, 7); c.fill();
+      }
+      c.restore();
+      const strikes = big ? [280, 430, 580, 700] : [320, 520];
+      strikes.forEach((s, i) => {
+        if (t < s || t > s + 110) return;
+        if (!fx['bolt' + i]) { const pts = [[D.x + rnd(-10, 10), cy + 12]]; for (let j = 1; j <= 6; j++) pts.push([D.x + rnd(-16, 16), cy + 12 + (D.y - cy - 12) * j / 6]); fx['bolt' + i] = pts; }
+        const pts = fx['bolt' + i];
+        c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+        for (const [w, col, blur] of [[10, 'rgba(255,230,90,.45)', 18], [5, '#ffe866', 8], [2, '#ffffff', 0]]) {
+          c.shadowColor = '#ffe866'; c.shadowBlur = blur; c.strokeStyle = col; c.lineWidth = w;
+          c.beginPath(); pts.forEach(([x, y], j) => j ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+        }
+        c.restore();
+        c.fillStyle = 'rgba(255,255,220,.18)'; c.fillRect(0, 0, fx.W, fx.H);
+        fx.once('spark' + i, () => { fx.burst(D.x, D.y, 12, { shape: 'glow', core: '#fff', color: '#ffe866', size: 5, shrink: 1, add: true, min: 80, max: 220 }); if (i === 0) { fx.ring(D.x, D.y + 20, 'rgba(255,230,90,.95)', 50); if (big) fx.shake(); } });
+      });
+    },
+    cyber: big => (t, fx) => {
+      const { c, A, D } = fx;
+      if (t > 120 && t < 680) {
+        const k = clamp01((t - 120) / 160), ex = A.x + (D.x - A.x) * k, ey = A.y + (D.y - A.y) * k;
+        const pulse = 1 + 0.25 * Math.sin(t / 25);
+        c.save(); c.lineCap = 'round';
+        for (const [w, col, blur] of [[(big ? 22 : 16) * pulse, 'rgba(63,240,255,.28)', 20], [(big ? 9 : 7) * pulse, '#3ff0ff', 10], [3, '#ffffff', 0]]) {
+          c.shadowColor = '#3ff0ff'; c.shadowBlur = blur; c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(A.x, A.y); c.lineTo(ex, ey); c.stroke();
+        }
+        c.restore();
+        if (k >= 1) {
+          for (let i = 0; i < 3; i++) fx.emit({ x: D.x, y: D.y, vx: rnd(-200, 200), vy: rnd(-200, 120), shape: 'rect', color: pick(['#3ff0ff', '#ffffff', '#7cf']), size: 2.2, rot: rnd(0, 6), life: 260, add: true });
+          fx.once('ring', () => { fx.ring(D.x, D.y + 20, 'rgba(63,240,255,.95)', 50); if (big) fx.shake(); });
+        }
+        const q = Math.random(); fx.emit({ x: A.x + (ex - A.x) * q, y: A.y + (ey - A.y) * q, vx: rnd(-30, 30), vy: rnd(-30, 30), shape: 'glow', core: '#fff', color: '#3ff0ff', size: 3, shrink: 1, life: 200, add: true });
+      }
+    },
+    galaxy: big => (t, fx) => {
+      const { c, D } = fx, n = big ? 7 : 4;
+      const neb = Math.min(1, t / 300) * Math.max(0, Math.min(1, (950 - t) / 250));
+      const g = c.createRadialGradient(D.x, D.y, 5, D.x, D.y, 70);
+      g.addColorStop(0, `rgba(180,140,255,${0.45 * neb})`); g.addColorStop(0.6, `rgba(80,70,200,${0.25 * neb})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(D.x, D.y, 70, 0, 7); c.fill();
+      for (let i = 0; i < n; i++) {
+        const st = 120 + i * 70, k = clamp01((t - st) / 380); if (k <= 0) continue;
+        const sx = D.x + (i - (n - 1) / 2) * 14 - 70, sy = Math.max(-10, D.y - 120), x = sx + (D.x + (i - (n - 1) / 2) * 10 - sx) * k, y = sy + (D.y - sy) * k;
+        if (k < 1) {
+          c.save(); const tg = c.createLinearGradient(x, y, x - 40, y - 70); tg.addColorStop(0, 'rgba(255,240,160,.9)'); tg.addColorStop(1, 'rgba(255,240,160,0)');
+          c.strokeStyle = tg; c.lineWidth = 4; c.lineCap = 'round'; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 40 * (1 - k * 0.3), y - 70 * (1 - k * 0.3)); c.stroke(); c.restore();
+          drawParticle(c, { x, y, shape: 'star', color: '#ffe27a', size: big ? 8 : 7, rot: t / 120 }, 1);
+        } else fx.once('star' + i, () => fx.burst(x, y, 8, { shape: 'star', color: ['#ffe27a', '#ffffff', '#c8b0ff'], size: 3.5, min: 60, max: 180, life: 500 }));
+      }
+      if (t > 120 + n * 70 + 380) fx.once('ring', () => { fx.ring(D.x, D.y + 20, 'rgba(200,170,255,.95)', 55); if (big) fx.shake(); });
+    },
   };
+
   function moveFx(e) {
     const field = document.querySelector('.bfield');
     const a = document.querySelector(`#bf${e.s} .bf-pic`), d = document.querySelector(`#bf${1 - e.s} .bf-pic`);
@@ -384,74 +641,38 @@
     const A = { x: ar.left - fr.left + ar.width / 2, y: ar.top - fr.top + ar.height / 2 };
     const D = { x: dr.left - fr.left + dr.width / 2, y: dr.top - fr.top + dr.height / 2 };
     const big = e.power >= 70;
-    const add = (html, css) => { const el = document.createElement('div'); el.className = 'bfx'; el.innerHTML = html; Object.assign(el.style, css || {}); field.appendChild(el); return el; };
-    const done = (els, ms) => new Promise(r => setTimeout(() => { els.forEach(x => x.remove()); r(); }, ms));
     const lunge = (k, ms) => a.animate([{ translate: '0 0' }, { translate: `${(D.x - A.x) * k}px ${(D.y - A.y) * k}px`, offset: 0.45 }, { translate: '0 0' }], { duration: ms, easing: 'ease-in-out' });
 
-    // Healing and powering up happen on yourself.
+    // Snack Time: green sparkles and + signs float up. Power Up: a fiery aura rises around the pet.
     if (e.kind === 'heal' || e.kind === 'boost') {
-      const icon = e.kind === 'heal' ? '🍪' : '💪', spark = e.kind === 'heal' ? '💚' : '🔥';
-      a.animate([{ scale: '1' }, { scale: '1.12' }, { scale: '1' }], { duration: 600 });
-      const els = [0, 1, 2, 3].map(i => {
-        const el = add(i ? spark : icon, { left: A.x - 14 + (i - 1.5) * 22 + 'px', top: A.y + 'px' });
-        el.animate([{ transform: 'translateY(0)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: 'translateY(-60px)', opacity: 0 }], { duration: 800, delay: i * 90, fill: 'forwards' });
-        return el;
+      const heal = e.kind === 'heal';
+      a.animate([{ scale: '1' }, { scale: '1.12' }, { scale: '1' }], { duration: 700 });
+      return runFx(field, A, D, 800, (t, fx) => {
+        fx.once('ring', () => fx.ring(A.x, A.y + 40, heal ? 'rgba(90,220,120,.9)' : 'rgba(255,150,50,.9)', 60));
+        for (let i = 0; i < 2; i++) {
+          const x = A.x + rnd(-45, 45), y = A.y + rnd(0, 45);
+          fx.emit(heal ? { x, y, vy: rnd(-90, -50), shape: Math.random() < 0.4 ? 'plus' : 'glow', core: '#fff', color: pick(['#5ee07a', '#a8f0b0', '#2fbf5a']), size: rnd(3, 6), life: 700, add: true }
+                       : { x, y, vy: rnd(-140, -70), shape: 'glow', core: '#fff6c8', color: pick(FIRE), size: rnd(5, 9), shrink: 1, life: 600, add: true });
+        }
       });
-      return done(els, 1000);
     }
-    // Tackle: run right up to the other pet and bump into it.
-    if (!e.type) { lunge(0.8, 520); return done([], 300); }
-
-    const f = FX[e.type] || FX.grass, els = [];
-    lunge(0.15, 420);
-    if (f.vine) {                                             // vines grow out and whip the other pet
-      const paths = [-1, 1].concat(big ? [0] : []).map(k => {
-        const mx = (A.x + D.x) / 2 + k * 40, my = (A.y + D.y) / 2 - 60 + k * 30;
-        return `<path d="M${A.x} ${A.y} Q${mx} ${my} ${D.x} ${D.y}" stroke="${f.vine}" stroke-width="${big ? 9 : 7}" fill="none" stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>`;
-      }).join('');
-      const svg = add(`<svg width="${fr.width}" height="${fr.height}" viewBox="0 0 ${fr.width} ${fr.height}">${paths}</svg>`, { left: '0', top: '0' });
-      svg.querySelectorAll('path').forEach((p, i) => p.animate([{ strokeDashoffset: 100 }, { strokeDashoffset: 0, offset: 0.55 }, { strokeDashoffset: 0, offset: 0.8 }, { strokeDashoffset: 100 }], { duration: 950, delay: i * 70, easing: 'ease-out', fill: 'forwards' }));
-      els.push(svg);
-      for (let i = 0; i < (big ? 4 : 2); i++) {
-        const leaf = add(f.e[i % 2], { left: D.x - 12 + 'px', top: D.y - 12 + 'px', opacity: '0' });
-        leaf.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 0 }, { opacity: 1, offset: 0.5 }, { transform: `translate(${(i - 1.5) * 28}px,${-30 - i * 8}px) rotate(200deg)`, opacity: 0 }], { duration: 750, delay: 300 });
-        els.push(leaf);
-      }
-      return done(els, 1100);
+    // Tackle: speed lines, run up, bump with a burst of stars.
+    if (!e.type) {
+      lunge(0.8, 560);
+      return runFx(field, A, D, 520, (t, fx) => {
+        if (t < 240) {
+          const { c } = fx, k = t / 240, x = A.x + (D.x - A.x) * 0.8 * k, y = A.y + (D.y - A.y) * 0.8 * k, ang = Math.atan2(D.y - A.y, D.x - A.x);
+          c.save(); c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineCap = 'round'; c.lineWidth = 3;
+          for (let i = -2; i <= 2; i++) { const ox = -Math.sin(ang) * i * 12, oy = Math.cos(ang) * i * 12; c.beginPath(); c.moveTo(x + ox - Math.cos(ang) * 70, y + oy - Math.sin(ang) * 70); c.lineTo(x + ox - Math.cos(ang) * 30, y + oy - Math.sin(ang) * 30); c.stroke(); }
+          c.restore();
+        } else fx.once('bump', () => {
+          fx.burst(D.x, D.y, 14, { shape: 'star', color: ['#fff', '#ffe27a', '#ffd23f'], size: 5, min: 100, max: 260, life: 450 });
+          fx.ring(D.x, D.y + 15, 'rgba(255,255,255,.95)', 50, 5); fx.shake();
+        });
+      });
     }
-    if (f.beam) {                                             // a laser beam zaps across
-      const len = Math.hypot(D.x - A.x, D.y - A.y), ang = Math.atan2(D.y - A.y, D.x - A.x) * 180 / Math.PI;
-      const beam = add('', { left: A.x + 'px', top: A.y + 'px', width: len + 'px', height: (big ? 10 : 6) + 'px', background: f.beam, boxShadow: `0 0 12px ${f.beam}`, borderRadius: '9px', transformOrigin: '0 50%', transform: `rotate(${ang}deg) scaleX(0)` });
-      beam.animate([{ transform: `rotate(${ang}deg) scaleX(0)` }, { transform: `rotate(${ang}deg) scaleX(1)`, offset: 0.4 }, { transform: `rotate(${ang}deg) scaleX(1)`, opacity: 1, offset: 0.75 }, { transform: `rotate(${ang}deg) scaleX(1)`, opacity: 0 }], { duration: 650, fill: 'forwards' });
-      return done([beam], 700);
-    }
-    if (f.cloud || f.rain) {                                  // a storm cloud or falling stars land on the other pet
-      const n = big ? 5 : 3;
-      if (f.cloud) {
-        const c = add('🌩️', { left: D.x - 22 + 'px', top: D.y - 90 + 'px', fontSize: '2.6rem' });
-        c.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 800, fill: 'forwards' });
-        els.push(c);
-      }
-      for (let i = 0; i < n; i++) {
-        const el = add(f.e[i % f.e.length], { left: D.x - 14 + (i - (n - 1) / 2) * 20 + 'px', top: D.y - 70 + 'px', opacity: '0' });
-        el.animate([{ transform: 'translateY(0)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: 'translateY(70px)', opacity: 1, offset: 0.85 }, { transform: 'translateY(70px) scale(1.6)', opacity: 0 }], { duration: 600, delay: 150 + i * 70, easing: 'ease-in' });
-        els.push(el);
-      }
-      return done(els, 800 + n * 70);
-    }
-    // everything else: things fly from the attacker over to the other pet
-    const n = big ? 5 : 3;
-    for (let i = 0; i < n; i++) {
-      const el = add(f.e[i % f.e.length], { left: A.x - 14 + 'px', top: A.y - 14 + 'px', fontSize: big ? '2.2rem' : '1.7rem', opacity: '0' });
-      const wob = (i - (n - 1) / 2) * 18;
-      el.animate([{ transform: 'translate(0,0) scale(.6)', opacity: 0 }, { opacity: 1, offset: 0.15 },
-        { transform: `translate(${(D.x - A.x) / 2 + wob}px,${(D.y - A.y) / 2 - 30 - Math.abs(wob)}px) scale(1)`, offset: 0.5 },
-        { transform: `translate(${D.x - A.x}px,${D.y - A.y}px) scale(1.4)`, opacity: 1, offset: 0.9 },
-        { transform: `translate(${D.x - A.x}px,${D.y - A.y}px) scale(1.8)`, opacity: 0 }],
-        { duration: 800, delay: i * 90, easing: 'linear' });
-      els.push(el);
-    }
-    return done(els, 850 + n * 90);
+    lunge(0.12, 420);
+    return runFx(field, A, D, big ? 950 : 800, (PLANS[e.type] || PLANS.grass)(big));
   }
 
   // A copy of the battle from before the turn, so HP only goes down when each hit lands.
@@ -565,5 +786,5 @@
     }
   }
 
-  window.PetBattle = { TYPES, STRONG, mult, fighter, newBattle, play, arenaHTML, wireArena, pickTeam, live, current: () => view, redraw: () => draw(), typeOf };
+  window.PetBattle = { TYPES, STRONG, mult, fighter, newBattle, play, arenaHTML, wireArena, pickTeam, live, current: () => view, redraw: () => draw(), fxTest: e => moveFx(e), typeOf };
 })();
