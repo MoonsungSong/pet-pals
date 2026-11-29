@@ -843,7 +843,8 @@ h2::after { content: ' ✦'; color: #b8a8e8; }
 
 /* My Pets: sort buttons, region headings, release button */
 .sortbar { margin: 4px 0 10px; }
-.sort-head { margin: 14px 4px 6px; font-size: 1.05rem; }
+.sort-head { margin: 14px 4px 6px; font-size: 1.05rem; display: flex; align-items: center; gap: 6px; }
+.sort-ic { width: 30px; height: 30px; object-fit: contain; }
 .release-btn { color: #c0503a; }
 
 /* Play page sections + Jobs (Burger Diner, Ice Cream Shop, Pizza Place, Cozy Café) */
