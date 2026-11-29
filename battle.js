@@ -103,7 +103,7 @@
       const me = cur(b, s), foe = cur(b, 1 - s);
       if (me.hp <= 0 || foe.hp <= 0) continue;
       const mv = me.moves[a.m] || me.moves[0];
-      ev.push({ t: 'move', s, name: mv.name, type: mv.type || null });
+      ev.push({ t: 'move', s, name: mv.name, type: mv.type || null, kind: mv.kind, power: mv.power || 0 });
       if (mv.kind === 'heal' || mv.kind === 'boost') {
         if (me.uses <= 0) { ev.push({ t: 'fail', s, why: mv.kind === 'heal' ? 'No snacks left!' : "Can't power up any more!" }); continue; }
         me.uses--;
@@ -364,6 +364,96 @@
     v.send(act).catch(() => { v.sent = false; draw(); });
   }
 
+  // ---------- Move effects: vines, fireballs, a tackle that runs up and bumps... ----------
+  const FX = {
+    grass:  { e: ['🍃', '🌿'], vine: '#3fa05a' },
+    water:  { e: ['💧', '💦'] },
+    fire:   { e: ['🔥'] },
+    ice:    { e: ['❄️', '🧊'] },
+    candy:  { e: ['🍬', '🍭', '🍩'] },
+    spooky: { e: ['👻'] },
+    sky:    { e: ['⚡'], cloud: true },
+    cyber:  { e: ['⚡'], beam: '#3ff0ff' },
+    galaxy: { e: ['⭐', '🌟'], rain: true },
+  };
+  function moveFx(e) {
+    const field = document.querySelector('.bfield');
+    const a = document.querySelector(`#bf${e.s} .bf-pic`), d = document.querySelector(`#bf${1 - e.s} .bf-pic`);
+    if (!field || !a || !d || !a.animate) return Promise.resolve();
+    const fr = field.getBoundingClientRect(), ar = a.getBoundingClientRect(), dr = d.getBoundingClientRect();
+    const A = { x: ar.left - fr.left + ar.width / 2, y: ar.top - fr.top + ar.height / 2 };
+    const D = { x: dr.left - fr.left + dr.width / 2, y: dr.top - fr.top + dr.height / 2 };
+    const big = e.power >= 70;
+    const add = (html, css) => { const el = document.createElement('div'); el.className = 'bfx'; el.innerHTML = html; Object.assign(el.style, css || {}); field.appendChild(el); return el; };
+    const done = (els, ms) => new Promise(r => setTimeout(() => { els.forEach(x => x.remove()); r(); }, ms));
+    const lunge = (k, ms) => a.animate([{ translate: '0 0' }, { translate: `${(D.x - A.x) * k}px ${(D.y - A.y) * k}px`, offset: 0.45 }, { translate: '0 0' }], { duration: ms, easing: 'ease-in-out' });
+
+    // Healing and powering up happen on yourself.
+    if (e.kind === 'heal' || e.kind === 'boost') {
+      const icon = e.kind === 'heal' ? '🍪' : '💪', spark = e.kind === 'heal' ? '💚' : '🔥';
+      a.animate([{ scale: '1' }, { scale: '1.12' }, { scale: '1' }], { duration: 600 });
+      const els = [0, 1, 2, 3].map(i => {
+        const el = add(i ? spark : icon, { left: A.x - 14 + (i - 1.5) * 22 + 'px', top: A.y + 'px' });
+        el.animate([{ transform: 'translateY(0)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: 'translateY(-60px)', opacity: 0 }], { duration: 800, delay: i * 90, fill: 'forwards' });
+        return el;
+      });
+      return done(els, 1000);
+    }
+    // Tackle: run right up to the other pet and bump into it.
+    if (!e.type) { lunge(0.8, 520); return done([], 300); }
+
+    const f = FX[e.type] || FX.grass, els = [];
+    lunge(0.15, 420);
+    if (f.vine) {                                             // vines grow out and whip the other pet
+      const paths = [-1, 1].concat(big ? [0] : []).map(k => {
+        const mx = (A.x + D.x) / 2 + k * 40, my = (A.y + D.y) / 2 - 60 + k * 30;
+        return `<path d="M${A.x} ${A.y} Q${mx} ${my} ${D.x} ${D.y}" stroke="${f.vine}" stroke-width="${big ? 9 : 7}" fill="none" stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>`;
+      }).join('');
+      const svg = add(`<svg width="${fr.width}" height="${fr.height}" viewBox="0 0 ${fr.width} ${fr.height}">${paths}</svg>`, { left: '0', top: '0' });
+      svg.querySelectorAll('path').forEach((p, i) => p.animate([{ strokeDashoffset: 100 }, { strokeDashoffset: 0, offset: 0.55 }, { strokeDashoffset: 0, offset: 0.8 }, { strokeDashoffset: 100 }], { duration: 950, delay: i * 70, easing: 'ease-out', fill: 'forwards' }));
+      els.push(svg);
+      for (let i = 0; i < (big ? 4 : 2); i++) {
+        const leaf = add(f.e[i % 2], { left: D.x - 12 + 'px', top: D.y - 12 + 'px', opacity: '0' });
+        leaf.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 0 }, { opacity: 1, offset: 0.5 }, { transform: `translate(${(i - 1.5) * 28}px,${-30 - i * 8}px) rotate(200deg)`, opacity: 0 }], { duration: 750, delay: 300 });
+        els.push(leaf);
+      }
+      return done(els, 1100);
+    }
+    if (f.beam) {                                             // a laser beam zaps across
+      const len = Math.hypot(D.x - A.x, D.y - A.y), ang = Math.atan2(D.y - A.y, D.x - A.x) * 180 / Math.PI;
+      const beam = add('', { left: A.x + 'px', top: A.y + 'px', width: len + 'px', height: (big ? 10 : 6) + 'px', background: f.beam, boxShadow: `0 0 12px ${f.beam}`, borderRadius: '9px', transformOrigin: '0 50%', transform: `rotate(${ang}deg) scaleX(0)` });
+      beam.animate([{ transform: `rotate(${ang}deg) scaleX(0)` }, { transform: `rotate(${ang}deg) scaleX(1)`, offset: 0.4 }, { transform: `rotate(${ang}deg) scaleX(1)`, opacity: 1, offset: 0.75 }, { transform: `rotate(${ang}deg) scaleX(1)`, opacity: 0 }], { duration: 650, fill: 'forwards' });
+      return done([beam], 700);
+    }
+    if (f.cloud || f.rain) {                                  // a storm cloud or falling stars land on the other pet
+      const n = big ? 5 : 3;
+      if (f.cloud) {
+        const c = add('🌩️', { left: D.x - 22 + 'px', top: D.y - 90 + 'px', fontSize: '2.6rem' });
+        c.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 800, fill: 'forwards' });
+        els.push(c);
+      }
+      for (let i = 0; i < n; i++) {
+        const el = add(f.e[i % f.e.length], { left: D.x - 14 + (i - (n - 1) / 2) * 20 + 'px', top: D.y - 70 + 'px', opacity: '0' });
+        el.animate([{ transform: 'translateY(0)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: 'translateY(70px)', opacity: 1, offset: 0.85 }, { transform: 'translateY(70px) scale(1.6)', opacity: 0 }], { duration: 600, delay: 150 + i * 70, easing: 'ease-in' });
+        els.push(el);
+      }
+      return done(els, 800 + n * 70);
+    }
+    // everything else: things fly from the attacker over to the other pet
+    const n = big ? 5 : 3;
+    for (let i = 0; i < n; i++) {
+      const el = add(f.e[i % f.e.length], { left: A.x - 14 + 'px', top: A.y - 14 + 'px', fontSize: big ? '2.2rem' : '1.7rem', opacity: '0' });
+      const wob = (i - (n - 1) / 2) * 18;
+      el.animate([{ transform: 'translate(0,0) scale(.6)', opacity: 0 }, { opacity: 1, offset: 0.15 },
+        { transform: `translate(${(D.x - A.x) / 2 + wob}px,${(D.y - A.y) / 2 - 30 - Math.abs(wob)}px) scale(1)`, offset: 0.5 },
+        { transform: `translate(${D.x - A.x}px,${D.y - A.y}px) scale(1.4)`, opacity: 1, offset: 0.9 },
+        { transform: `translate(${D.x - A.x}px,${D.y - A.y}px) scale(1.8)`, opacity: 0 }],
+        { duration: 800, delay: i * 90, easing: 'linear' });
+      els.push(el);
+    }
+    return done(els, 850 + n * 90);
+  }
+
   // A copy of the battle from before the turn, so HP only goes down when each hit lands.
   const snapshot = b => JSON.parse(JSON.stringify({ sides: b.sides, over: false, winner: null, turn: b.turn, seed: b.seed }));
   function applyShown(sh, e) {
@@ -403,7 +493,8 @@
         if (el) { el.classList.add('hurt'); const n = document.createElement('div'); n.className = 'bdmg'; n.textContent = '−' + e.dmg; el.appendChild(n); }
       }
       if (e.t === 'end') break;
-      await wait(e.t === 'move' ? 650 : 800);
+      if (e.t === 'move') { await wait(250); await moveFx(e); }
+      else await wait(800);
       if (e.t === 'hit' && v.hurt) { v.hurt[e.s] = false; }
     }
     v.busy = false; v.shown = null;

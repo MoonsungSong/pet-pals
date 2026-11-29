@@ -1075,3 +1075,5 @@ h2::after { content: ' ✦'; color: #b8a8e8; }
 .bf.mine .bdizzy, .bf.mine .bsweat { left: 70px; top: 0; }
 .bdizzy { animation: bspin 1.2s linear infinite; }
 @keyframes bspin { to { rotate: 360deg; } }
+.bfx { position: absolute; z-index: 5; font-size: 1.7rem; line-height: 1; pointer-events: none; }
+.bfx svg { overflow: visible; display: block; }
